@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>交換預算試算器</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="container">
+    <!-- 頂部彙總與控制 -->
+    <div class="card summary-card" id="summaryCard">
+      <div class="row-flex">
+        <div>
+          <h2 style="margin:0; font-size:20px;">交換預算試算器</h2>
+          <div style="color:var(--muted); font-size:12.5px; margin-top:3px;">固定幣別計價、項目鎖定、群組與選項折疊、拖曳排序、左滑刪除與記帳追蹤</div>
+        </div>
+        <div class="btn-group">
+          <label class="color-pill" title="自訂彙總區顏色">
+            彙總色 <input type="color" id="summaryColorPicker" value="#5b74c2" />
+          </label>
+          <button id="toggleNewCatBtn" type="button" class="add-btn" style="background:var(--info);">+ 新增分類</button>
+          <button id="importCsvBtn" type="button" class="outline">匯入 CSV</button>
+          <input id="csvFileInput" type="file" accept=".csv,text/csv" style="display:none;" />
+          <button id="exportCsvBtn" type="button">匯出 CSV</button>
+          <button id="resetBtn" type="button" class="secondary">重設預設</button>
+        </div>
+      </div>
+
+      <div id="newCategoryForm" class="add-form">
+        <input type="text" id="newCatName" placeholder="新分類名稱（例如：日常開銷與旅遊）" style="flex:1; min-width:200px;" />
+        <label class="color-pill">顏色 <input type="color" id="newCatColor" value="#8c7aa9" /></label>
+        <button type="button" id="confirmNewCatBtn">建立</button>
+      </div>
+
+      <div class="config-bar">
+        <div style="display:flex; align-items:center; gap:6px;">
+          <strong>財力證明門檻：</strong>
+          <select id="proofCurrSelect">
+            <option value="USD">US$</option>
+            <option value="TWD">NT$</option>
+          </select>
+          <input id="proofAmountInput" type="number" class="base-input" step="any" min="0" />
+          <span id="proofConvertedEl" class="converted-hint"></span>
+        </div>
+
+        <div style="display:flex; align-items:center; gap:6px;">
+          <strong>獎學金：</strong>
+          <select id="schCurrSelect">
+            <option value="TWD">NT$</option>
+            <option value="USD">US$</option>
+          </select>
+          <input id="schAmountInput" type="number" class="base-input" step="any" min="0" />
+          <span id="schConvertedEl" class="converted-hint"></span>
+        </div>
+
+        <label style="display:flex; align-items:center; gap:6px;">
+          <strong>匯率（1 USD = TWD）：</strong>
+          <input id="rateInput" type="number" step="0.01" min="1" style="width:88px;" />
+        </label>
+      </div>
+
+      <div class="summary-grid">
+        <div class="metric">
+          <div class="label">實際預估總價（全部項目）</div>
+          <div id="totalPriceEl" class="value" style="color:var(--primary);">NT$ 0</div>
+          <div id="totalPriceUsdEl" class="label" style="margin-top:3px;">約 US$ 0</div>
+        </div>
+        <div class="metric">
+          <div class="label">實際花費 vs. 財力門檻</div>
+          <div id="proofDiffEl" class="value">NT$ 0</div>
+          <div id="proofDiffUsdEl" class="label" style="margin-top:3px;">約 US$ 0</div>
+        </div>
+        <div class="metric">
+          <div class="label">扣完獎學金後實際需備</div>
+          <div id="afterScholarshipEl" class="value">NT$ 0</div>
+          <div id="afterScholarshipUsdEl" class="label" style="margin-top:3px;">約 US$ 0</div>
+        </div>
+        <div class="metric">
+          <div class="label">財力門檻扣獎學金後參考</div>
+          <div id="proofAfterSchEl" class="value" style="color:var(--info);">NT$ 0</div>
+          <div id="proofAfterSchUsdEl" class="label" style="margin-top:3px;">約 US$ 0</div>
+        </div>
+      </div>
+
+      <div id="statusBar" class="status-bar">已載入本機狀態</div>
+    </div>
+
+    <!-- 圖表區 -->
+    <div class="card charts-card" id="chartsCard">
+      <div class="row-flex">
+        <h3 style="margin:0; font-size:15px;">預算視覺化分析</h3>
+        <label class="color-pill" title="自訂圖表區顏色">
+          圖表色 <input type="color" id="chartsColorPicker" value="#4b7c96" />
+        </label>
+      </div>
+      <div class="two-col" style="margin-top:6px;">
+        <div class="chart-box"><canvas id="categoryPieChart"></canvas></div>
+        <div class="chart-box"><canvas id="comparisonBarChart"></canvas></div>
+      </div>
+    </div>
+
+    <!-- 分類卡片區 -->
+    <div id="categoriesContainer" class="two-col"></div>
+
+    <!-- 整個預算區域下方的記帳與餘額追蹤區 -->
+    <div class="card ledger-card" id="ledgerCard">
+      <div class="row-flex">
+        <div>
+          <h3 style="margin:0; font-size:16px;">實際記帳與項目預算餘額追蹤</h3>
+          <div style="color:var(--muted); font-size:12.5px; margin-top:3px;">記錄日期與帳目類型（「本次付款」會扣餘額；「已付款項目的支出」僅作紀錄不扣餘額）</div>
+        </div>
+        <label class="color-pill" title="自訂記帳區顏色">
+          記帳色 <input type="color" id="ledgerColorPicker" value="#3f8a62" />
+        </label>
+      </div>
+
+      <div class="ledger-form">
+        <input type="date" id="ledgerDateInput" title="記帳日期" />
+        <select id="ledgerBillingTypeSelect" title="帳目類型">
+          <option value="current_payment" selected>本次付款</option>
+          <option value="already_paid_expense">已付款項目的支出</option>
+        </select>
+        <select id="ledgerKindSelect" title="開支或收入">
+          <option value="expense" selected>開支</option>
+          <option value="income">收入</option>
+        </select>
+        <input type="text" id="ledgerNameInput" placeholder="名稱（如：午餐、超市買菜）" style="flex:1; min-width:140px;" />
+        <select id="ledgerCurrSelect">
+          <option value="USD">US$ 美元</option>
+          <option value="TWD">NT$ 台幣</option>
+        </select>
+        <input type="number" id="ledgerAmtInput" placeholder="價格" min="0" step="any" style="width:98px;" />
+        <select id="ledgerBudgetItemSelect" style="min-width:185px;">
+          <option value="">-- 不關聯特定預算項目 --</option>
+        </select>
+        <button type="button" id="addLedgerBtn" style="background:var(--ledger-accent, var(--success));">+ 新增記帳</button>
+      </div>
+
+      <div class="ledger-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>日期</th>
+              <th>帳目類型</th>
+              <th>收支</th>
+              <th>名稱</th>
+              <th>價格</th>
+              <th>預算項目</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="ledgerTableBody"></tbody>
+        </table>
+      </div>
+
+      <div style="margin-top:16px; font-weight:700; font-size:13.5px; color:#334155;">各預算項目餘額／超支狀態</div>
+      <div id="budgetTrackerColumns" class="two-col" style="margin-top:10px;"></div>
+    </div>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
