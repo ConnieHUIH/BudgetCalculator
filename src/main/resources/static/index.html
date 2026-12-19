@@ -5,8 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>交換預算試算器</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <link rel="stylesheet" href="style.css" />
 </head>
+
 <body>
   <div class="container">
     <!-- 頂部彙總與控制 -->
@@ -24,6 +26,7 @@
           <button id="importCsvBtn" type="button" class="outline">匯入 CSV</button>
           <input id="csvFileInput" type="file" accept=".csv,text/csv" style="display:none;" />
           <button id="exportCsvBtn" type="button">匯出 CSV</button>
+          <button id="exportExcelBtn" type="button" style="background:var(--success);">匯出 Excel</button>
           <button id="resetBtn" type="button" class="secondary">重設預設</button>
         </div>
       </div>

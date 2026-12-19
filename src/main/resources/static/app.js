@@ -882,7 +882,7 @@ function renderLedgerAndTrackers() {
     }
   }
 
-  // 左欄：財務證明範圍內（索引偶數分類，預設第 0 個）；右欄：範圍外（索引奇數分類，預設第 1 個）
+  // 左欄：財務證明範圍內（索引 0）；右欄：範圍外（索引 1）
   const trackerCols = document.getElementById("budgetTrackerColumns");
   if (!trackerCols) return;
 
@@ -917,15 +917,13 @@ function renderLedgerAndTrackers() {
     return `
       <div class="tracker-card">
         <div class="tracker-title">
-          <span>${escapeAttr(item.name)}${item.locked ? " 🔒" : ""}</span>
+          <span>${escapeAttr(item.name)}${item.locked ? "（已鎖定）" : ""}</span>
           <span class="converted-hint">${escapeAttr(grp.name)} · ${item.currency}</span>
         </div>
         <div class="tracker-row"><span>項目預算</span><strong>${budgetMain}</strong></div>
         <div class="tracker-row"><span>本次付款淨開支</span><strong>${usedMain}</strong></div>
-        <div class="tracker-remain ${remainClass}">
-            ${remainText}
-            <span class="converted-hint" style="display: inline-block; margin-top: 2px;"> (${remainSub})</span>
-        </div>
+        <div class="tracker-remain ${remainClass}">${remainText}</div>
+        <div class="converted-hint" style="margin-top:2px;">${remainSub}</div>
       </div>
     `;
   };
@@ -938,13 +936,14 @@ function renderLedgerAndTrackers() {
       });
     });
 
+    const sideTag = cIdx === 0 ? "（財務證明範圍內）" : (cIdx === 1 ? "（範圍外）" : "");
     const bodyHtml = colItems.length > 0
       ? colItems.map(renderSingleTrackerCard).join("")
       : `<div class="group-empty">此側尚無預算項目</div>`;
 
     return `
       <div class="tracker-col" style="--col-color:${escapeAttr(cat.color || "#5b74c2")};">
-        <div class="tracker-col-title">${escapeAttr(cat.name || "未命名分類")}</div>
+        <div class="tracker-col-title">${escapeAttr(cat.name || "未命名分類")} ${sideTag}</div>
         ${bodyHtml}
       </div>
     `;
@@ -1119,6 +1118,384 @@ function parseCsvLine(line) {
   res.push(cur);
   return res;
 }
+
+// ==========================================
+// ExcelJS 樣式工具與排版匯出
+// ==========================================
+function hexToArgb(hex, fallback = "FF5B74C2") {
+  const clean = String(hex || "").replace("#", "").trim();
+  if (/^[0-9A-Fa-f]{6}$/.test(clean)) {
+    return "FF" + clean.toUpperCase();
+  }
+  return fallback;
+}
+
+function getSoftTintArgb(hex, fallback = "FFF1F5F9") {
+  const clean = String(hex || "").replace("#", "").trim();
+  if (!/^[0-9A-Fa-f]{6}$/.test(clean)) return fallback;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const mix = (c) => Math.round(c * 0.14 + 255 * 0.86);
+  const toHex = (n) => n.toString(16).padStart(2, "0").toUpperCase();
+  return `FF${toHex(mix(r))}${toHex(mix(g))}${toHex(mix(b))}`;
+}
+
+function applyThinBorder(cell, borderColor = "FFCBD5E1") {
+  cell.border = {
+    top: { style: "thin", color: { argb: borderColor } },
+    left: { style: "thin", color: { argb: borderColor } },
+    bottom: { style: "thin", color: { argb: borderColor } },
+    right: { style: "thin", color: { argb: borderColor } }
+  };
+}
+
+function styleBannerRow(sheet, rowNumber, text, argbColor) {
+  const row = sheet.getRow(rowNumber);
+  row.height = 26;
+  row.getCell(1).value = text;
+  row.getCell(1).font = { bold: true, size: 12, color: { argb: "FFFFFFFF" } };
+  row.getCell(1).alignment = { vertical: "middle", horizontal: "left" };
+  for (let c = 1; c <= 8; c++) {
+    row.getCell(c).fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: argbColor }
+    };
+  }
+}
+
+document.getElementById("exportExcelBtn")?.addEventListener("click", async () => {
+  if (typeof ExcelJS === "undefined") {
+    alert("ExcelJS 尚未載入完成，請確認網路連線或 index.html 已加入 ExcelJS CDN。");
+    return;
+  }
+
+  const rate = Number(state.rate) || 33.13;
+  const proofTwd = toTwd(state.proofAmount, state.proofCurrency, rate);
+  const proofUsd = state.proofCurrency === "USD" ? state.proofAmount : fromTwd(proofTwd, "USD", rate);
+  const schTwd = toTwd(state.scholarshipAmount, state.scholarshipCurrency, rate);
+
+  let totalTwd = 0;
+  state.categories.forEach((cat) => {
+    cat.groups.forEach((grp) => {
+      grp.items.forEach((it) => {
+        totalTwd += toTwd(it.amount, it.currency, rate);
+      });
+    });
+  });
+  const totalUsd = fromTwd(totalTwd, "USD", rate);
+  const diffTwd = totalTwd - proofTwd;
+  const diffUsd = fromTwd(diffTwd, "USD", rate);
+  const netTwd = Math.max(0, totalTwd - schTwd);
+  const netUsd = fromTwd(netTwd, "USD", rate);
+  const proofAfterTwd = Math.max(0, proofTwd - schTwd);
+  const proofAfterUsd = fromTwd(proofAfterTwd, "USD", rate);
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = "交換預算試算器";
+  wb.created = new Date();
+
+  const summaryArgb = hexToArgb(state.summaryColor, "FF5B74C2");
+  const ledgerArgb = hexToArgb(state.ledgerColor, "FF3F8A62");
+
+  // Sheet 1: 預算總覽與明細
+  const ws1 = wb.addWorksheet("預算總覽與明細", {
+    views: [{ state: "frozen", ySplit: 2 }]
+  });
+  ws1.columns = [
+    { width: 16 },
+    { width: 26 },
+    { width: 12 },
+    { width: 16 },
+    { width: 18 },
+    { width: 16 },
+    { width: 16 },
+    { width: 22 }
+  ];
+
+  ws1.mergeCells("A1:H1");
+  styleBannerRow(ws1, 1, "交換預算試算器 — 總覽與階層明細", summaryArgb);
+
+  const paramRow = ws1.addRow([
+    "參數設定",
+    `匯率：1 USD = ${rate} TWD`,
+    "財力門檻",
+    state.proofAmount,
+    `TWD ${proofTwd.toLocaleString()}`,
+    `USD ${Number(proofUsd).toLocaleString()}`,
+    "獎學金",
+    `${state.scholarshipCurrency} ${Number(state.scholarshipAmount).toLocaleString()}`
+  ]);
+  paramRow.height = 22;
+  paramRow.eachCell((cell) => {
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
+    cell.font = { size: 10.5, color: { argb: "FF334155" } };
+    applyThinBorder(cell);
+  });
+
+  const sumHeader = ws1.addRow([
+    "彙總指標",
+    "實際預估總價",
+    "實際 vs. 財力門檻",
+    "扣獎學金後需備",
+    "財力扣獎學金參考",
+    "",
+    "",
+    ""
+  ]);
+  sumHeader.font = { bold: true, size: 10.5, color: { argb: "FF1E293B" } };
+  sumHeader.eachCell((cell) => {
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
+    applyThinBorder(cell);
+  });
+
+  const sumValRow = ws1.addRow([
+    "TWD / USD",
+    `${fmtTwd(totalTwd)} (${fmtUsd(totalUsd)})`,
+    `${diffTwd >= 0 ? "+" : "-"}${fmtTwd(Math.abs(diffTwd))} (${diffUsd >= 0 ? "+" : "-"}${fmtUsd(Math.abs(diffUsd))})`,
+    `${fmtTwd(netTwd)} (${fmtUsd(netUsd)})`,
+    `${fmtTwd(proofAfterTwd)} (${fmtUsd(proofAfterUsd)})`,
+    "",
+    "",
+    ""
+  ]);
+  sumValRow.height = 22;
+  sumValRow.eachCell((cell, colNumber) => {
+    cell.font = { bold: true, size: 10.5 };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFFFF" } };
+    applyThinBorder(cell);
+    if (colNumber === 3) {
+      cell.font = { bold: true, color: { argb: diffTwd > 0 ? "FFC94A4A" : "FF3F8A62" } };
+    }
+  });
+
+  ws1.addRow([]);
+
+  const detailHeader = ws1.addRow([
+    "狀態 / 層級",
+    "分類 / 群組 / 項目名稱",
+    "計價幣別",
+    "原幣金額",
+    "折合台幣 (NT$)",
+    "折合美元 (US$)",
+    "滑桿上限",
+    "說明"
+  ]);
+  detailHeader.height = 22;
+  detailHeader.eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 10.5 };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF334155" } };
+    cell.alignment = { vertical: "middle", horizontal: "center" };
+    applyThinBorder(cell);
+  });
+
+  state.categories.forEach((cat) => {
+    const catArgb = hexToArgb(cat.color, "FF5B74C2");
+    const catTint = getSoftTintArgb(cat.color, "FFEEF2FF");
+
+    let catSumTwd = 0;
+    cat.groups.forEach((grp) => grp.items.forEach((it) => { catSumTwd += toTwd(it.amount, it.currency, rate); }));
+
+    const catRow = ws1.addRow(["分類", cat.name, "", "", catSumTwd, fromTwd(catSumTwd, "USD", rate), "", "分類小計"]);
+    catRow.height = 22;
+    catRow.eachCell((cell, colIdx) => {
+      cell.font = { bold: true, size: 11, color: { argb: colIdx <= 2 ? "FFFFFFFF" : "FF1E293B" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: colIdx <= 2 ? catArgb : catTint } };
+      applyThinBorder(cell);
+      if (colIdx === 5) cell.numFmt = "#,##0";
+      if (colIdx === 6) cell.numFmt = "#,##0.00";
+    });
+
+    cat.groups.forEach((grp) => {
+      let grpSumTwd = 0;
+      grp.items.forEach((it) => { grpSumTwd += toTwd(it.amount, it.currency, rate); });
+
+      const grpRow = ws1.addRow([
+        grp.collapsed ? "群組（已收合）" : "群組",
+        grp.name,
+        "",
+        "",
+        grpSumTwd,
+        fromTwd(grpSumTwd, "USD", rate),
+        "",
+        "群組小計"
+      ]);
+      grpRow.height = 20;
+      grpRow.eachCell((cell, colIdx) => {
+        cell.font = { bold: true, size: 10, color: { argb: "FF334155" } };
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
+        applyThinBorder(cell);
+        if (colIdx === 5) cell.numFmt = "#,##0";
+        if (colIdx === 6) cell.numFmt = "#,##0.00";
+      });
+
+      grp.items.forEach((it) => {
+        const itTwd = toTwd(it.amount, it.currency, rate);
+        const itUsd = it.currency === "USD" ? it.amount : fromTwd(itTwd, "USD", rate);
+        const isLocked = Boolean(it.locked);
+
+        const itemRow = ws1.addRow([
+          isLocked ? "已鎖定" : "未確認",
+          it.name,
+          it.currency,
+          it.amount,
+          itTwd,
+          itUsd,
+          it.maxBase,
+          isLocked ? "已確認鎖定（防誤改）" : ""
+        ]);
+        itemRow.height = 20;
+        itemRow.eachCell((cell, colIdx) => {
+          cell.font = { size: 10, color: { argb: isLocked ? "FF475569" : "FF1E293B" } };
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: isLocked ? "FFF1F5F9" : "FFFFFFFF" } };
+          applyThinBorder(cell);
+          if (colIdx === 1 || colIdx === 3) cell.alignment = { horizontal: "center", vertical: "middle" };
+          if (colIdx === 4) { cell.alignment = { horizontal: "right", vertical: "middle" }; cell.numFmt = it.currency === "USD" ? "#,##0.00" : "#,##0"; }
+          if (colIdx === 5) { cell.alignment = { horizontal: "right", vertical: "middle" }; cell.numFmt = "#,##0"; }
+          if (colIdx === 6) { cell.alignment = { horizontal: "right", vertical: "middle" }; cell.numFmt = "#,##0.00"; }
+          if (colIdx === 7) { cell.alignment = { horizontal: "right", vertical: "middle" }; cell.numFmt = it.currency === "USD" ? "#,##0.00" : "#,##0"; }
+        });
+      });
+    });
+  });
+
+  // Sheet 2: 記帳明細
+  const ws2 = wb.addWorksheet("記帳明細", {
+    views: [{ state: "frozen", ySplit: 2 }]
+  });
+  ws2.columns = [
+    { width: 14 },
+    { width: 26 },
+    { width: 10 },
+    { width: 26 },
+    { width: 12 },
+    { width: 15 },
+    { width: 16 },
+    { width: 24 }
+  ];
+  ws2.mergeCells("A1:H1");
+  styleBannerRow(ws2, 1, "實際記帳明細", ledgerArgb);
+
+  const ledHeader = ws2.addRow(["日期", "帳目類型", "收支", "名稱", "幣別", "原幣金額", "折合台幣 (NT$)", "關聯預算項目"]);
+  ledHeader.height = 22;
+  ledHeader.eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 10.5 };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF334155" } };
+    cell.alignment = { horizontal: "center", vertical: "middle" };
+    applyThinBorder(cell);
+  });
+
+  const orderedItems = getOrderedBudgetItems();
+  const itemNameMap = new Map(orderedItems.map((x) => [x.item.id, x.item.name]));
+
+  state.ledger.forEach((entry) => {
+    const entryTwd = toTwd(entry.amount, entry.currency, rate);
+    const billingLabel = entry.billingType === "already_paid_expense"
+      ? "已付款項目的支出（不扣餘額）"
+      : "本次付款";
+    const kindLabel = entry.kind === "income" ? "收入" : "開支";
+    const linkedName = entry.budgetItemId ? (itemNameMap.get(entry.budgetItemId) || "已刪除項目") : "未指定";
+
+    const r = ws2.addRow([entry.date || "", billingLabel, kindLabel, entry.name, entry.currency, entry.amount, entryTwd, linkedName]);
+    r.height = 20;
+    r.eachCell((cell, colIdx) => {
+      cell.font = { size: 10, color: { argb: "FF1E293B" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFFFF" } };
+      applyThinBorder(cell);
+      if (colIdx === 1 || colIdx === 3 || colIdx === 5) cell.alignment = { horizontal: "center", vertical: "middle" };
+      if (colIdx === 6) { cell.alignment = { horizontal: "right", vertical: "middle" }; cell.numFmt = entry.currency === "USD" ? "#,##0.00" : "#,##0"; }
+      if (colIdx === 7) { cell.alignment = { horizontal: "right", vertical: "middle" }; cell.numFmt = "#,##0"; }
+    });
+  });
+
+  // Sheet 3: 項目餘額追蹤（左：財務證明範圍內 ／ 右：範圍外）
+  const ws3 = wb.addWorksheet("項目餘額追蹤", {
+    views: [{ state: "frozen", ySplit: 2 }]
+  });
+  ws3.columns = [
+    { width: 18 },
+    { width: 15 },
+    { width: 15 },
+    { width: 20 },
+    { width: 18 },
+    { width: 15 },
+    { width: 15 },
+    { width: 20 }
+  ];
+  ws3.mergeCells("A1:H1");
+  styleBannerRow(ws3, 1, "各預算項目餘額／超支追蹤（左：財務證明範圍內 ／ 右：範圍外）", ledgerArgb);
+
+  const trHeader = ws3.addRow([
+    "範圍內項目", "項目預算", "本次付款淨開支", "剩餘餘額 / 已超支",
+    "範圍外項目", "項目預算", "本次付款淨開支", "剩餘餘額 / 已超支"
+  ]);
+  trHeader.height = 22;
+  trHeader.eachCell((cell) => {
+    cell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 10.5 };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF334155" } };
+    cell.alignment = { horizontal: "center", vertical: "middle" };
+    applyThinBorder(cell);
+  });
+
+  const spentByItemTwd = new Map();
+  orderedItems.forEach((x) => spentByItemTwd.set(x.item.id, 0));
+  state.ledger.forEach((entry) => {
+    if (entry.billingType === "already_paid_expense") return;
+    if (!entry.budgetItemId || !spentByItemTwd.has(entry.budgetItemId)) return;
+    const t = toTwd(entry.amount, entry.currency, rate);
+    spentByItemTwd.set(entry.budgetItemId, (spentByItemTwd.get(entry.budgetItemId) || 0) + (entry.kind === "income" ? -t : t));
+  });
+
+  const buildTrackerEntries = (cat) => {
+    if (!cat) return [];
+    const arr = [];
+    cat.groups.forEach((grp) => {
+      grp.items.forEach((item) => {
+        const budgetTwd = toTwd(item.amount, item.currency, rate);
+        const usedTwd = spentByItemTwd.get(item.id) || 0;
+        const remainTwd = budgetTwd - usedTwd;
+        const budgetDisp = item.currency === "USD" ? fmtUsd(item.amount) : fmtTwd(budgetTwd);
+        const usedDisp = item.currency === "USD" ? fmtUsd(fromTwd(usedTwd, "USD", rate)) : fmtTwd(usedTwd);
+        const remainDisp = remainTwd >= 0
+          ? `剩餘 ${item.currency === "USD" ? fmtUsd(fromTwd(remainTwd, "USD", rate)) : fmtTwd(remainTwd)}`
+          : `超支 +${item.currency === "USD" ? fmtUsd(fromTwd(Math.abs(remainTwd), "USD", rate)) : fmtTwd(Math.abs(remainTwd))}`;
+        arr.push({ name: `${item.name}${item.locked ? "（已鎖定）" : ""}`, budgetDisp, usedDisp, remainDisp, isOver: remainTwd < 0 });
+      });
+    });
+    return arr;
+  };
+
+  const leftList = buildTrackerEntries(state.categories[0]);
+  const rightList = buildTrackerEntries(state.categories[1]);
+  const maxRows = Math.max(leftList.length, rightList.length, 1);
+
+  for (let i = 0; i < maxRows; i++) {
+    const l = leftList[i];
+    const r = rightList[i];
+    const row = ws3.addRow([
+      l ? l.name : "", l ? l.budgetDisp : "", l ? l.usedDisp : "", l ? l.remainDisp : "",
+      r ? r.name : "", r ? r.budgetDisp : "", r ? r.usedDisp : "", r ? r.remainDisp : ""
+    ]);
+    row.height = 20;
+    row.eachCell((cell, colIdx) => {
+      cell.font = { size: 10, color: { argb: "FF1E293B" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFFFF" } };
+      applyThinBorder(cell);
+      if (colIdx === 4 && l) cell.font = { bold: true, color: { argb: l.isOver ? "FFC94A4A" : "FF3F8A62" } };
+      if (colIdx === 8 && r) cell.font = { bold: true, color: { argb: r.isOver ? "FFC94A4A" : "FF3F8A62" } };
+    });
+  }
+
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `exchange_budget_${getTodayDateStr()}.xlsx`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
 
 // 初始化記帳日期預設值為今天
 const ledgerDateEl = document.getElementById("ledgerDateInput");
