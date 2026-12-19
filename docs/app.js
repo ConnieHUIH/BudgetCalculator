@@ -31,7 +31,7 @@ const DEFAULT_STATE = {
   proofCurrency: "USD",
   proofAmount: 8387,
   scholarshipCurrency: "TWD",
-  scholarshipAmount: 15000,
+  scholarshipAmount: 0,
   categories: [
     {
       id: "cat_proof",
@@ -43,9 +43,8 @@ const DEFAULT_STATE = {
           name: "學校費用與住宿餐飲",
           collapsed: false,
           items: [
-            { id: "item_iship", name: "ISHIP", currency: "USD", amount: 537, maxBase: 2000, locked: false, metaCollapsed: true },
-            { id: "item_housing", name: "宿舍", currency: "USD", amount: 3592, maxBase: 8000, locked: false, metaCollapsed: true },
-            { id: "item_dining", name: "DiningPlan", currency: "USD", amount: 1303, maxBase: 5000, locked: false, metaCollapsed: true }
+            { id: "item_iship", name: "ISHIP", currency: "USD", amount: 500, maxBase: 2000, locked: false, metaCollapsed: true },
+            { id: "item_housing", name: "宿舍", currency: "USD", amount: 4000, maxBase: 8000, locked: false, metaCollapsed: true },
           ]
         }
       ]
@@ -169,7 +168,7 @@ function normalizeState(raw) {
     proofCurrency: src.proofCurrency === "TWD" ? "TWD" : "USD",
     proofAmount: Number.isFinite(Number(src.proofAmount)) ? Number(src.proofAmount) : 8387,
     scholarshipCurrency: src.scholarshipCurrency === "USD" ? "USD" : "TWD",
-    scholarshipAmount: Number.isFinite(Number(src.scholarshipAmount)) ? Number(src.scholarshipAmount) : 15000,
+    scholarshipAmount: Number.isFinite(Number(src.scholarshipAmount)) ? Number(src.scholarshipAmount) : 0,
     categories: cats,
     ledger
   };
