@@ -4,6 +4,7 @@ BudgetCalculator 是個可以幫助你整理複雜交換預算與記帳的小工
 輸入你的財力證明門檻、預算，以及實際支出金額，就能幫你掌握你的開支情形，並可匯出 csv 或 excel 留存你的紀錄。
 
 ![BudgetCalculator 介面截圖](./docs/screenshot.png)
+![BudgetCalculator 介面截圖1](./docs/screenshot1.png)
 
 ### 功能
 
