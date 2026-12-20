@@ -32,6 +32,8 @@ const DEFAULT_STATE = {
   proofAmount: 8387,
   scholarshipCurrency: "TWD",
   scholarshipAmount: 0,
+  currencies: [],
+  periodBudget: { period: "month", amount: 0, currency: "USD", includePaid: false },
   categories: [
     {
       id: "cat_proof",
@@ -89,7 +91,13 @@ const DEFAULT_STATE = {
   ]
 };
 
-let state = normalizeState(loadLocalState());
+const BASE_CURRENCIES = [
+  { code: "USD", symbol: "US$", name: "美元" },
+  { code: "TWD", symbol: "NT$", name: "台幣" }
+];
+
+let state = null;
+state = normalizeState(loadLocalState());
 let pieChart = null;
 let barChart = null;
 let saveTimer = null;
@@ -99,6 +107,7 @@ let openSwipeId = null;
 function normalizeState(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
   const rate = Number(src.rate) > 0 ? Number(src.rate) : 33.13;
+  const customList = normalizeCustomCurrencies(src.currencies);
   const usedIds = new Set();
 
   const rawCats = Array.isArray(src.categories) ? src.categories : structuredClone(DEFAULT_STATE.categories);
@@ -117,11 +126,11 @@ function normalizeState(raw) {
       const grpId = createUniqueId(usedIds, "grp", grp.id);
       const items = (Array.isArray(grp.items) ? grp.items : []).map((it) => {
         const itemId = createUniqueId(usedIds, "item", it.id);
-        const curr = it.currency === "USD" ? "USD" : "TWD";
+        const curr = normalizeCurrencyCode(it.currency, customList, "TWD");
         const amt = Number.isFinite(Number(it.amount))
           ? Number(it.amount)
           : (curr === "USD" ? fromTwd(it.valueTwd || 0, "USD", rate) : (Number(it.valueTwd) || 0));
-        const defaultMax = curr === "USD" ? 8000 : 150000;
+        const defaultMax = curr === "USD" ? 8000 : (curr === "TWD" ? 150000 : Math.max(10, Math.ceil(amt * 2) || 1000));
         const maxBase = Math.max(Number(it.maxBase) || defaultMax, amt, 10);
         return {
           id: itemId,
@@ -155,7 +164,7 @@ function normalizeState(raw) {
     billingType: entry.billingType === "already_paid_expense" ? "already_paid_expense" : "current_payment",
     kind: entry.kind === "income" ? "income" : "expense",
     name: entry.name || "未命名帳目",
-    currency: entry.currency === "USD" ? "USD" : "TWD",
+    currency: normalizeCurrencyCode(entry.currency, customList, "TWD"),
     amount: Math.max(0, Number(entry.amount) || 0),
     budgetItemId: entry.budgetItemId || ""
   }));
@@ -165,9 +174,11 @@ function normalizeState(raw) {
     summaryColor: src.summaryColor || "#5b74c2",
     chartsColor: src.chartsColor || "#4b7c96",
     ledgerColor: src.ledgerColor || "#3f8a62",
-    proofCurrency: src.proofCurrency === "TWD" ? "TWD" : "USD",
+    currencies: customList,
+    periodBudget: normalizePeriodBudget(src.periodBudget, customList),
+    proofCurrency: normalizeCurrencyCode(src.proofCurrency, customList, "USD"),
     proofAmount: Number.isFinite(Number(src.proofAmount)) ? Number(src.proofAmount) : 8387,
-    scholarshipCurrency: src.scholarshipCurrency === "USD" ? "USD" : "TWD",
+    scholarshipCurrency: normalizeCurrencyCode(src.scholarshipCurrency, customList, "TWD"),
     scholarshipAmount: Number.isFinite(Number(src.scholarshipAmount)) ? Number(src.scholarshipAmount) : 0,
     categories: cats,
     ledger
@@ -203,16 +214,118 @@ function clearLedgerLinksForItemIds(removedItemIdsSet) {
   });
 }
 
+// ===== 幣別：預設 USD / TWD，另可自訂（匯率定義為 1 USD = ? 該幣別） =====
+function normalizeCustomCurrencies(list) {
+  const out = [];
+  (Array.isArray(list) ? list : []).forEach((c) => {
+    const code = String((c && c.code) || "").trim().toUpperCase();
+    const rate = Number(c && c.rate);
+    if (!/^[A-Z0-9]{2,6}$/.test(code) || code === "USD" || code === "TWD") return;
+    if (!(rate > 0) || out.some((x) => x.code === code)) return;
+    out.push({
+      code,
+      symbol: String((c && c.symbol) || "").trim().slice(0, 6) || code,
+      name: String((c && c.name) || "").trim().slice(0, 12) || code,
+      rate
+    });
+  });
+  return out;
+}
+
+function normalizePeriodBudget(raw, customList) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const amt = Number(src.amount);
+  return {
+    period: src.period === "week" ? "week" : "month",
+    amount: Number.isFinite(amt) && amt >= 0 ? amt : 0,
+    currency: normalizeCurrencyCode(src.currency, customList, "USD"),
+    includePaid: Boolean(src.includePaid)
+  };
+}
+
+function getCustomCurrencies() {
+  return state && Array.isArray(state.currencies) ? state.currencies : [];
+}
+
+function getAllCurrencies() {
+  return [...BASE_CURRENCIES, ...getCustomCurrencies()];
+}
+
+function findCustomCurrency(code) {
+  return getCustomCurrencies().find((c) => c.code === code) || null;
+}
+
+function isKnownCurrency(code, customList = getCustomCurrencies()) {
+  return code === "USD" || code === "TWD" || customList.some((c) => c.code === code);
+}
+
+function normalizeCurrencyCode(code, customList, fallback) {
+  const c = String(code || "").trim().toUpperCase();
+  return isKnownCurrency(c, customList) ? c : fallback;
+}
+
+function currencyOptionsHtml(selected, long = false) {
+  return getAllCurrencies().map((c) => {
+    let label;
+    if (c.code === "USD") label = long ? "US$ 美元" : "US$";
+    else if (c.code === "TWD") label = long ? "NT$ 台幣" : "NT$";
+    else label = long ? `${c.code} ${c.name || ""}`.trim() : c.code;
+    return `<option value="${escapeAttr(c.code)}" ${c.code === selected ? "selected" : ""}>${escapeAttr(label)}</option>`;
+  }).join("");
+}
+
+function roundForCurrency(code, n) {
+  const v = Number(n) || 0;
+  return code === "TWD" ? Math.round(v) : Number(v.toFixed(2));
+}
+
 function toTwd(amount, currency, rate) {
   const n = Number(amount) || 0;
   const r = Number(rate) || 33.13;
-  return currency === "USD" ? Math.round(n * r) : Math.round(n);
+  if (currency === "USD") return Math.round(n * r);
+  const c = findCustomCurrency(currency);
+  if (c && Number(c.rate) > 0) return Math.round((n * r) / Number(c.rate));
+  return Math.round(n);
 }
 
 function fromTwd(twd, currency, rate) {
   const n = Number(twd) || 0;
   const r = Number(rate) || 33.13;
-  return currency === "USD" ? Number((n / r).toFixed(2)) : Math.round(n);
+  if (currency === "USD") return Number((n / r).toFixed(2));
+  const c = findCustomCurrency(currency);
+  if (c && Number(c.rate) > 0) return Number(((n * Number(c.rate)) / r).toFixed(2));
+  return Math.round(n);
+}
+
+function fmtCurrency(code, n) {
+  if (code === "USD") return fmtUsd(n);
+  if (code === "TWD") return fmtTwd(n);
+  const c = findCustomCurrency(code);
+  const sym = (c && c.symbol) || code;
+  return sym + " " + Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+
+function fmtFromTwd(twd, code, rate) {
+  return fmtCurrency(code, fromTwd(twd, code, rate));
+}
+
+// 以「另一側」幣別顯示換算結果：USD → NT$、TWD → US$、自訂幣別 → NT$ 與 US$
+function altText(twd, code, rate) {
+  if (code === "USD") return fmtTwd(twd);
+  if (code === "TWD") return fmtUsd(fromTwd(twd, "USD", rate));
+  return `${fmtTwd(twd)} · ${fmtUsd(fromTwd(twd, "USD", rate))}`;
+}
+
+function stepForCurrency(code) {
+  if (code === "USD") return 1;
+  if (code === "TWD") return 100;
+  const c = findCustomCurrency(code);
+  const twdPerUnit = c && Number(c.rate) > 0 ? (Number(state.rate) || 33.13) / Number(c.rate) : 1;
+  return Math.max(1, Math.pow(10, Math.round(Math.log10(100 / twdPerUnit))));
+}
+
+function customDefaultMax(code, amount) {
+  return Math.max(Math.round(fromTwd(100000, code, state.rate)), Math.ceil((Number(amount) || 0) * 2), 10);
 }
 
 function fmtTwd(n) {
@@ -321,7 +434,7 @@ function updateItemAmount(catIdx, grpIdx, itemIdx, newAmt, sourceId) {
   if (item.locked) return;
   const num = Number(newAmt);
   const safeAmt = Number.isFinite(num) && num >= 0
-    ? (item.currency === "USD" ? Number(num.toFixed(2)) : Math.round(num))
+    ? roundForCurrency(item.currency, num)
     : 0;
 
   item.amount = safeAmt;
@@ -348,9 +461,13 @@ function changeItemCurrency(catIdx, grpIdx, itemIdx, nextCurr) {
   const currentTwd = toTwd(item.amount, item.currency, state.rate);
   item.currency = nextCurr;
   item.amount = fromTwd(currentTwd, nextCurr, state.rate);
-  item.maxBase = nextCurr === "USD"
-    ? Math.max(2000, Math.ceil(item.amount * 2))
-    : Math.max(100000, Math.ceil(item.amount * 2));
+  if (nextCurr === "USD") {
+    item.maxBase = Math.max(2000, Math.ceil(item.amount * 2));
+  } else if (nextCurr === "TWD") {
+    item.maxBase = Math.max(100000, Math.ceil(item.amount * 2));
+  } else {
+    item.maxBase = customDefaultMax(nextCurr, item.amount);
+  }
   renderAll();
   updateSummaryAndCharts();
   scheduleSave();
@@ -417,15 +534,16 @@ function addItem(catIdx, grpIdx, name, amt, curr) {
   const clean = (name || "").trim();
   const num = Number(amt);
   if (!clean || !Number.isFinite(num) || num < 0) return;
-  const currency = curr === "TWD" ? "TWD" : "USD";
-  const safeAmt = currency === "USD" ? Number(num.toFixed(2)) : Math.round(num);
+  const currency = normalizeCurrencyCode(curr, getCustomCurrencies(), "USD");
+  const safeAmt = roundForCurrency(currency, num);
+  const defaultMax = currency === "USD" ? 5000 : (currency === "TWD" ? 100000 : customDefaultMax(currency, safeAmt));
   state.categories[catIdx].groups[grpIdx].collapsed = false;
   state.categories[catIdx].groups[grpIdx].items.push({
     id: "item_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
     name: clean,
     currency,
     amount: safeAmt,
-    maxBase: Math.max(currency === "USD" ? 5000 : 100000, safeAmt * 2),
+    maxBase: Math.max(defaultMax, safeAmt * 2),
     locked: false,
     metaCollapsed: true
   });
@@ -473,8 +591,8 @@ function addLedgerEntry(dateStr, billingType, kind, name, currency, amount, budg
   const cleanName = (name || "").trim();
   const num = Number(amount);
   if (!cleanName || !Number.isFinite(num) || num <= 0) return;
-  const curr = currency === "TWD" ? "TWD" : "USD";
-  const safeAmt = curr === "USD" ? Number(num.toFixed(2)) : Math.round(num);
+  const curr = normalizeCurrencyCode(currency, getCustomCurrencies(), "USD");
+  const safeAmt = roundForCurrency(curr, num);
 
   state.ledger.unshift({
     id: "led_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
@@ -561,10 +679,15 @@ function renderAll() {
   const container = document.getElementById("categoriesContainer");
   container.innerHTML = "";
 
-  document.getElementById("proofCurrSelect").value = state.proofCurrency;
+  document.getElementById("proofCurrSelect").innerHTML = currencyOptionsHtml(state.proofCurrency);
   document.getElementById("proofAmountInput").value = state.proofAmount;
-  document.getElementById("schCurrSelect").value = state.scholarshipCurrency;
+  document.getElementById("schCurrSelect").innerHTML = currencyOptionsHtml(state.scholarshipCurrency);
   document.getElementById("schAmountInput").value = state.scholarshipAmount;
+  const ledgerCurrEl = document.getElementById("ledgerCurrSelect");
+  if (ledgerCurrEl) {
+    const prevLedgerCurr = isKnownCurrency(ledgerCurrEl.value) ? ledgerCurrEl.value : "USD";
+    ledgerCurrEl.innerHTML = currencyOptionsHtml(prevLedgerCurr, true);
+  }
   document.getElementById("rateInput").value = state.rate;
 
   const allGroups = [];
@@ -652,8 +775,7 @@ function renderAll() {
         <div class="add-form" id="itemForm_${grp.id}">
           <input type="text" id="newItemName_${grp.id}" placeholder="項目名稱" style="flex:1; min-width:130px;" />
           <select id="newItemCurr_${grp.id}">
-            <option value="USD">US$ 美元</option>
-            <option value="TWD">NT$ 台幣</option>
+            ${currencyOptionsHtml("USD", true)}
           </select>
           <input type="number" id="newItemAmt_${grp.id}" placeholder="金額" min="0" step="any" style="width:98px;" />
           <button type="button" class="add-btn" id="confirmItem_${grp.id}">加入</button>
@@ -715,10 +837,10 @@ function renderAll() {
           wrapper.dataset.grpIdx = grpIdx;
           wrapper.dataset.itemIdx = itemIdx;
 
-          const step = item.currency === "USD" ? 1 : 100;
+          const step = stepForCurrency(item.currency);
           const isLocked = Boolean(item.locked);
           const disAttr = isLocked ? "disabled" : "";
-          const optionsHtml = allGroups.map((g) => {
+                    const optionsHtml = allGroups.map((g) => {
             const sel = g.cIdx === catIdx && g.gIdx === grpIdx ? "selected" : "";
             return `<option value="${g.cIdx}:${g.gIdx}" ${sel}>${escapeAttr(g.label)}</option>`;
           }).join("");
@@ -730,8 +852,7 @@ function renderAll() {
                 <span class="drag-handle" title="${isLocked ? "已鎖定無法拖曳" : "拖曳調整順序"}" style="${isLocked ? "opacity:0.35; cursor:not-allowed;" : ""}">⋮⋮</span>
                 <input type="text" class="inline-edit-name" id="name_${item.id}" value="${escapeAttr(item.name)}" ${disAttr} />
                 <select id="curr_${item.id}" title="固定計價幣別" ${disAttr}>
-                  <option value="USD" ${item.currency === "USD" ? "selected" : ""}>US$</option>
-                  <option value="TWD" ${item.currency === "TWD" ? "selected" : ""}>NT$</option>
+                  ${currencyOptionsHtml(item.currency)}
                 </select>
                 <input type="number" class="base-input" id="amt_${item.id}" value="${item.amount}" min="0" step="any" ${disAttr} />
                 <span class="converted-hint" id="conv_${item.id}"></span>
@@ -855,6 +976,7 @@ function renderAll() {
     container.appendChild(card);
   });
 
+  syncPeriodControls();
   renderLedgerSelectOptions();
   renderLedgerAndTrackers();
 }
@@ -874,6 +996,7 @@ function renderLedgerSelectOptions() {
 }
 
 function renderLedgerAndTrackers() {
+  renderPeriodBudget();
   const rate = state.rate || 33.13;
   const orderedItems = getOrderedBudgetItems();
   const itemMap = new Map(orderedItems.map((x) => [x.item.id, x]));
@@ -899,9 +1022,7 @@ function renderLedgerAndTrackers() {
         }
 
         const linked = entry.budgetItemId ? itemMap.get(entry.budgetItemId) : null;
-        const amtText = entry.currency === "USD"
-          ? `${fmtUsd(entry.amount)}（${fmtTwd(entryTwd)}）`
-          : `${fmtTwd(entry.amount)}（${fmtUsd(fromTwd(entryTwd, "USD", rate))}）`;
+        const amtText = `${fmtCurrency(entry.currency, entry.amount)}（${altText(entryTwd, entry.currency, rate)}）`;
 
         const billingBadge = entry.billingType === "already_paid_expense"
           ? `<span class="badge-billing badge-already">已付款項目的支出（不扣餘額）</span>`
@@ -939,22 +1060,22 @@ function renderLedgerAndTrackers() {
     const usedTwd = spentByItemTwd.get(item.id) || 0;
     const remainTwd = budgetTwd - usedTwd;
 
-    const budgetMain = item.currency === "USD" ? fmtUsd(item.amount) : fmtTwd(budgetTwd);
-    const usedMain = item.currency === "USD" ? fmtUsd(fromTwd(usedTwd, "USD", rate)) : fmtTwd(usedTwd);
+    const budgetMain = fmtCurrency(item.currency, item.amount);
+    const usedMain = fmtFromTwd(usedTwd, item.currency, rate);
 
     let remainText = "";
     let remainClass = "under";
     let remainSub = "";
 
     if (remainTwd >= 0) {
-      remainText = `剩餘餘額：${item.currency === "USD" ? fmtUsd(fromTwd(remainTwd, "USD", rate)) : fmtTwd(remainTwd)}`;
+      remainText = `剩餘餘額：${fmtFromTwd(remainTwd, item.currency, rate)}`;
       remainClass = "under";
-      remainSub = item.currency === "USD" ? `約 ${fmtTwd(remainTwd)}` : `約 ${fmtUsd(fromTwd(remainTwd, "USD", rate))}`;
+      remainSub = `約 ${altText(remainTwd, item.currency, rate)}`;
     } else {
       const overTwd = Math.abs(remainTwd);
-      remainText = `已超過預算：+${item.currency === "USD" ? fmtUsd(fromTwd(overTwd, "USD", rate)) : fmtTwd(overTwd)}`;
+      remainText = `已超過預算：+${fmtFromTwd(overTwd, item.currency, rate)}`;
       remainClass = "over";
-      remainSub = item.currency === "USD" ? `超出約 ${fmtTwd(overTwd)}` : `超出約 ${fmtUsd(fromTwd(overTwd, "USD", rate))}`;
+      remainSub = `超出約 ${altText(overTwd, item.currency, rate)}`;
     }
 
     return `
@@ -1030,9 +1151,9 @@ function updateSummaryAndCharts() {
   const schTwd = toTwd(state.scholarshipAmount, state.scholarshipCurrency, rate);
 
   document.getElementById("proofConvertedEl").textContent =
-    state.proofCurrency === "USD" ? `(${fmtTwd(proofTwd)})` : `(${fmtUsd(fromTwd(proofTwd, "USD", rate))})`;
+    `(${altText(proofTwd, state.proofCurrency, rate)})`;
   document.getElementById("schConvertedEl").textContent =
-    state.scholarshipCurrency === "TWD" ? `(${fmtUsd(fromTwd(schTwd, "USD", rate))})` : `(${fmtTwd(schTwd)})`;
+    `(${altText(schTwd, state.scholarshipCurrency, rate)})`;
 
   let totalTwd = 0;
   const catLabels = [];
@@ -1051,9 +1172,7 @@ function updateSummaryAndCharts() {
 
         const convEl = document.getElementById(`conv_${item.id}`);
         if (convEl) {
-          convEl.textContent = item.currency === "USD"
-            ? `≈ ${fmtTwd(itemTwd)}`
-            : `≈ ${fmtUsd(fromTwd(itemTwd, "USD", rate))}`;
+          convEl.textContent = `≈ ${altText(itemTwd, item.currency, rate)}`;
         }
       });
       const grpSubEl = document.getElementById(`grpSub_${grp.id}`);
@@ -1389,9 +1508,13 @@ function buildBudgetRows() {
     ["類型", "ID", "所屬ID", "名稱", "顏色/帳目類型", "折疊/收支", "鎖定/關聯項目ID", "幣別", "金額", "上限", "日期"]
   ];
   rows.push(["META", "RATE", "", "", "", "", "", "", state.rate, "", ""]);
+  state.currencies.forEach((c) => {
+    rows.push(["META", "CURRENCY", c.code, c.name, c.symbol, "", "", "", c.rate, "", ""]);
+  });
   rows.push(["META", "COLORS", "", "", state.summaryColor, state.chartsColor, state.ledgerColor, "", "", "", ""]);
   rows.push(["META", "PROOF", "", "", "", "", "", state.proofCurrency, state.proofAmount, "", ""]);
   rows.push(["META", "SCHOLARSHIP", "", "", "", "", "", state.scholarshipCurrency, state.scholarshipAmount, "", ""]);
+  rows.push(["META", "PERIOD", "", state.periodBudget.period, "", state.periodBudget.includePaid ? "1" : "0", "", state.periodBudget.currency, state.periodBudget.amount, "", ""]);
 
   state.categories.forEach((cat) => {
     rows.push(["CAT", cat.id, "", cat.name, cat.color, "", "", "", "", "", ""]);
@@ -1562,6 +1685,13 @@ document.getElementById("exportExcelBtn")?.addEventListener("click", async () =>
 
     const moneyFmt = '"NT$" #,##0;[Red]-"NT$" #,##0';
     const numberFmt = '#,##0.00;[Red]-#,##0.00';
+    const excelMoneyFmt = (code) => {
+      if (code === "USD") return '"US$" #,##0.00';
+      if (code === "TWD") return moneyFmt;
+      const cur = state.currencies.find((x) => x.code === code);
+      const sym = String((cur && cur.symbol) || code).replace(/"/g, "");
+      return `"${sym}" #,##0.00;[Red]-"${sym}" #,##0.00`;
+    };
 
     // 表頭格式
     const applyHeader = (ws, rowNum, startCol, endCol) => {
@@ -1732,17 +1862,32 @@ document.getElementById("exportExcelBtn")?.addEventListener("click", async () =>
     overview.getCell("A14").fill = fill(palette.blueLight);
     overview.getRow(14).height = 25;
 
-    [
+    const paramRows = [
       ["設定項目", "目前值", "", "備註"],
       ["美元兌新台幣匯率", rate, "TWD / USD", "修改 App 匯率後，匯出時會依此數值換算。"],
       ["財力證明金額", Number(state.proofAmount) || 0, state.proofCurrency, "原始設定值，非台幣換算值。"],
       ["獎學金金額", Number(state.scholarshipAmount) || 0, state.scholarshipCurrency, "原始設定值，非台幣換算值。"],
       ["總覽預算項目數", items.length, "項", "不包含記帳紀錄。"],
-      ["記帳紀錄筆數", state.ledger.length, "筆", "包含本次付款與已付款項目的支出紀錄。"]
-    ].forEach((row) => overview.addRow(row));
+      ["記帳紀錄筆數", state.ledger.length, "筆", "包含本次付款與已付款項目的支出紀錄。"],
+      [
+        "每月／每週預算",
+        Number(state.periodBudget.amount) || 0,
+        `${state.periodBudget.currency} / ${state.periodBudget.period === "week" ? "每週" : "每月"}`,
+        "記帳區設定的期間預算（原始設定值）。"
+      ]
+    ];
+    state.currencies.forEach((c) => {
+      paramRows.push([
+        `自訂幣別 ${c.code}（${c.name}）`,
+        Number(c.rate),
+        `${c.code} / USD`,
+        `1 USD = ${c.rate} ${c.code}；匯出時依此換算為新台幣。`
+      ]);
+    });
+    paramRows.forEach((row) => overview.addRow(row));
 
     applyHeader(overview, 15, 1, 4);
-    styleBody(overview, 16, 20, 1, 4);
+    styleBody(overview, 16, 21 + state.currencies.length, 1, 4);
 
     overview.getCell("B16").numFmt = "0.0000";
     overview.getCell("B17").numFmt = numberFmt;
@@ -1984,15 +2129,8 @@ document.getElementById("exportExcelBtn")?.addEventListener("click", async () =>
         detailLockedRows.push(row.number);
       }
 
-      row.getCell(5).numFmt =
-        item.currency === "USD"
-          ? '"US$" #,##0.00'
-          : moneyFmt;
-
-      row.getCell(6).numFmt =
-        item.currency === "USD"
-          ? '"US$" #,##0.00'
-          : moneyFmt;
+      row.getCell(5).numFmt = excelMoneyFmt(item.currency);
+      row.getCell(6).numFmt = excelMoneyFmt(item.currency);
 
       row.getCell(7).numFmt = moneyFmt;
     });
@@ -2088,10 +2226,7 @@ document.getElementById("exportExcelBtn")?.addEventListener("click", async () =>
           : "未指定"
       ]);
 
-      row.getCell(6).numFmt =
-        entry.currency === "USD"
-          ? '"US$" #,##0.00'
-          : moneyFmt;
+      row.getCell(6).numFmt = excelMoneyFmt(entry.currency);
 
       row.getCell(7).numFmt = moneyFmt;
 
@@ -2212,6 +2347,7 @@ document.getElementById("csvFileInput")?.addEventListener("change", (e) => {
       if (lines.length < 2) throw new Error("CSV 無效");
 
       const next = normalizeState(state);
+      next.currencies = [];
       const usedIds = new Set();
       const catById = new Map();
       const grpById = new Map();
@@ -2226,18 +2362,33 @@ document.getElementById("csvFileInput")?.addEventListener("change", (e) => {
         if (type === "META") {
           const metaKey = cols[1];
           if (metaKey === "RATE" && Number(cols[8]) > 0) next.rate = Number(cols[8]);
+          if (metaKey === "CURRENCY") {
+            const code = String(cols[2] || "").trim().toUpperCase();
+            const cRate = Number(cols[8]);
+            if (/^[A-Z0-9]{2,6}$/.test(code) && code !== "USD" && code !== "TWD" && cRate > 0 && !next.currencies.some((c) => c.code === code)) {
+              next.currencies.push({ code, name: cols[3] || code, symbol: cols[4] || code, rate: cRate });
+            }
+          }
           if (metaKey === "COLORS") {
             if (cols[4]) next.summaryColor = cols[4];
             if (cols[5]) next.chartsColor = cols[5];
             if (cols[6]) next.ledgerColor = cols[6];
           }
           if (metaKey === "PROOF") {
-            next.proofCurrency = cols[7] === "TWD" ? "TWD" : "USD";
+            next.proofCurrency = normalizeCurrencyCode(cols[7], next.currencies, "USD");
             next.proofAmount = Number(cols[8]) || 0;
           }
           if (metaKey === "SCHOLARSHIP") {
-            next.scholarshipCurrency = cols[7] === "USD" ? "USD" : "TWD";
+            next.scholarshipCurrency = normalizeCurrencyCode(cols[7], next.currencies, "TWD");
             next.scholarshipAmount = Number(cols[8]) || 0;
+          }
+          if (metaKey === "PERIOD") {
+            next.periodBudget = {
+              period: cols[3] === "week" ? "week" : "month",
+              includePaid: cols[5] === "1",
+              currency: normalizeCurrencyCode(cols[7], next.currencies, "USD"),
+              amount: Math.max(0, Number(cols[8]) || 0)
+            };
           }
         } else if (type === "CAT") {
           const oldCatId = cols[1] || "";
@@ -2274,11 +2425,12 @@ document.getElementById("csvFileInput")?.addEventListener("change", (e) => {
           const newItemId = createUniqueId(usedIds, "item", oldItemId);
           if (oldItemId) itemIdMap.set(oldItemId, newItemId);
 
-          const curr = cols[7] === "TWD" ? "TWD" : "USD";
+          const curr = normalizeCurrencyCode(cols[7], next.currencies, "USD");
           const amt = Number(cols[8]) || 0;
-          const maxBase = Math.max(Number(cols[9]) || (curr === "USD" ? 5000 : 100000), amt, 10);
+          const defaultMax = curr === "USD" ? 5000 : (curr === "TWD" ? 100000 : Math.max(10, Math.ceil(amt * 2) || 1000));
+          const maxBase = Math.max(Number(cols[9]) || defaultMax, amt, 10);
 
-          targetGrp.items.push({
+          const itemObj = {
             id: newItemId,
             name: cols[3] || "項目",
             currency: curr,
@@ -2286,7 +2438,8 @@ document.getElementById("csvFileInput")?.addEventListener("change", (e) => {
             maxBase,
             locked: cols[6] === "1",
             metaCollapsed: true
-          });
+          };
+          targetGrp.items.push(itemObj);
         } else if (type === "LEDGER") {
           const oldLedId = cols[1] || "";
           const newLedId = createUniqueId(usedIds, "led", oldLedId);
@@ -2299,13 +2452,16 @@ document.getElementById("csvFileInput")?.addEventListener("change", (e) => {
             billingType: cols[4] === "already_paid_expense" ? "already_paid_expense" : "current_payment",
             kind: cols[5] === "income" ? "income" : "expense",
             budgetItemId: mappedItemId,
-            currency: cols[7] === "TWD" ? "TWD" : "USD",
+            currency: normalizeCurrencyCode(cols[7], next.currencies, "USD"),
             amount: Math.max(0, Number(cols[8]) || 0),
             date: cols[10] || getTodayDateStr()
           });
         }
       }
 
+      next.proofCurrency = normalizeCurrencyCode(next.proofCurrency, next.currencies, "USD");
+      next.scholarshipCurrency = normalizeCurrencyCode(next.scholarshipCurrency, next.currencies, "TWD");
+      next.periodBudget.currency = normalizeCurrencyCode(next.periodBudget.currency, next.currencies, "USD");
       if (!importedCats.length) throw new Error("找不到分類資料");
       next.categories = importedCats;
       next.ledger = importedLedger;
@@ -2322,6 +2478,330 @@ document.getElementById("csvFileInput")?.addEventListener("change", (e) => {
     }
   };
   reader.readAsText(file, "UTF-8");
+});
+
+// ===== 「更多」選單 =====
+function setMoreMenu(open) {
+  const menu = document.getElementById("moreMenu");
+  const btn = document.getElementById("moreMenuBtn");
+  if (!menu || !btn) return;
+  menu.hidden = !open;
+  btn.setAttribute("aria-expanded", String(open));
+}
+
+document.getElementById("moreMenuBtn")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  setMoreMenu(document.getElementById("moreMenu").hidden);
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".more-wrap")) setMoreMenu(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") setMoreMenu(false);
+});
+document.getElementById("resetBtn")?.addEventListener("click", () => setMoreMenu(false));
+
+// ===== 每月／每週預算 =====
+let periodOffset = 0; // 0 = 本期，-1 = 上一期，+1 = 下一期（僅檢視，不儲存）
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function dateToStr(dt) {
+  return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+}
+
+function getPeriodRange(period, offset) {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let start;
+  let end;
+  if (period === "week") {
+    const dow = (today.getDay() + 6) % 7; // 週一 = 0
+    start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - dow + offset * 7);
+    end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  } else {
+    start = new Date(today.getFullYear(), today.getMonth() + offset, 1);
+    end = new Date(start.getFullYear(), start.getMonth() + 1, 0);
+  }
+  return { start, end, today };
+}
+
+function syncPeriodControls() {
+  const currEl = document.getElementById("periodCurrSelect");
+  if (!currEl) return;
+  const pb = state.periodBudget;
+  currEl.innerHTML = currencyOptionsHtml(pb.currency);
+  document.getElementById("periodAmountInput").value = pb.amount > 0 ? pb.amount : "";
+  document.getElementById("periodIncludePaid").checked = pb.includePaid;
+  document.getElementById("periodMonthBtn").classList.toggle("active", pb.period === "month");
+  document.getElementById("periodWeekBtn").classList.toggle("active", pb.period === "week");
+}
+
+function renderPeriodBudget() {
+  const rangeEl = document.getElementById("periodRangeEl");
+  const statsEl = document.getElementById("periodStatsEl");
+  const barEl = document.getElementById("periodBarEl");
+  if (!rangeEl || !statsEl || !barEl) return;
+
+  const pb = state.periodBudget;
+  const rate = state.rate || 33.13;
+  const isWeek = pb.period === "week";
+  const { start, end, today } = getPeriodRange(pb.period, periodOffset);
+  const startStr = dateToStr(start);
+  const endStr = dateToStr(end);
+
+  rangeEl.textContent = (isWeek
+    ? `${startStr} ~ ${endStr}`
+    : `${start.getFullYear()} 年 ${start.getMonth() + 1} 月（${startStr} ~ ${endStr}）`)
+    + (periodOffset === 0 ? "　本期" : "");
+
+  let netTwd = 0;
+  let count = 0;
+  state.ledger.forEach((entry) => {
+    if (!entry.date || entry.date < startStr || entry.date > endStr) return;
+    if (entry.billingType === "already_paid_expense" && !pb.includePaid) return;
+    const t = toTwd(entry.amount, entry.currency, rate);
+    netTwd += entry.kind === "income" ? -t : t;
+    count++;
+  });
+
+  const budgetTwd = toTwd(pb.amount, pb.currency, rate);
+  const hasBudget = budgetTwd > 0;
+  const remainTwd = budgetTwd - netTwd;
+  const pct = hasBudget ? Math.max(0, Math.min(100, (netTwd / budgetTwd) * 100)) : 0;
+
+  barEl.style.width = pct + "%";
+  barEl.className = hasBudget && remainTwd < 0 ? "over" : "";
+
+  const box = (label, num, sub, numClass = "") => `
+    <div class="period-stat">
+      <div class="label">${label}</div>
+      <div class="num ${numClass}">${num}</div>
+      ${sub ? `<div class="converted-hint">${sub}</div>` : ""}
+    </div>`;
+
+  const parts = [];
+  if (hasBudget) {
+    const derived = isWeek
+      ? `約每月 ${fmtCurrency(pb.currency, roundForCurrency(pb.currency, (pb.amount * 52) / 12))}`
+      : `約每週 ${fmtCurrency(pb.currency, roundForCurrency(pb.currency, (pb.amount * 12) / 52))}`;
+    parts.push(box(isWeek ? "每週預算" : "每月預算", fmtCurrency(pb.currency, pb.amount), derived));
+  }
+  parts.push(box(`本期淨開支（${count} 筆）`, fmtFromTwd(netTwd, pb.currency, rate), altText(netTwd, pb.currency, rate)));
+
+  if (hasBudget) {
+    if (remainTwd >= 0) {
+      parts.push(box("剩餘額度", fmtFromTwd(remainTwd, pb.currency, rate), altText(remainTwd, pb.currency, rate), "under"));
+    } else {
+      parts.push(box("已超支", "+" + fmtFromTwd(-remainTwd, pb.currency, rate), altText(-remainTwd, pb.currency, rate), "over"));
+    }
+    if (periodOffset === 0 && remainTwd > 0) {
+      const daysLeft = Math.round((end - today) / 86400000) + 1;
+      if (daysLeft > 0) {
+        parts.push(box(`剩餘 ${daysLeft} 天，每日可用`, fmtFromTwd(remainTwd / daysLeft, pb.currency, rate), altText(remainTwd / daysLeft, pb.currency, rate)));
+      }
+    }
+  } else {
+    parts.push(`<div class="converted-hint" style="align-self:center;">尚未設定預算金額；輸入後即可追蹤剩餘額度。</div>`);
+  }
+  statsEl.innerHTML = parts.join("");
+}
+
+function setPeriodType(type) {
+  state.periodBudget.period = type;
+  periodOffset = 0;
+  syncPeriodControls();
+  renderPeriodBudget();
+  scheduleSave();
+}
+
+document.getElementById("periodMonthBtn")?.addEventListener("click", () => setPeriodType("month"));
+document.getElementById("periodWeekBtn")?.addEventListener("click", () => setPeriodType("week"));
+document.getElementById("periodCurrSelect")?.addEventListener("change", (e) => {
+  const pb = state.periodBudget;
+  const twd = toTwd(pb.amount, pb.currency, state.rate);
+  pb.currency = e.target.value;
+  pb.amount = fromTwd(twd, pb.currency, state.rate);
+  syncPeriodControls();
+  renderPeriodBudget();
+  scheduleSave();
+});
+document.getElementById("periodAmountInput")?.addEventListener("input", (e) => {
+  const v = Number(e.target.value);
+  state.periodBudget.amount = Number.isFinite(v) && v >= 0 ? v : 0;
+  renderPeriodBudget();
+  scheduleSave();
+});
+document.getElementById("periodIncludePaid")?.addEventListener("change", (e) => {
+  state.periodBudget.includePaid = e.target.checked;
+  renderPeriodBudget();
+  scheduleSave();
+});
+document.getElementById("periodPrevBtn")?.addEventListener("click", () => {
+  periodOffset -= 1;
+  renderPeriodBudget();
+});
+document.getElementById("periodNextBtn")?.addEventListener("click", () => {
+  periodOffset += 1;
+  renderPeriodBudget();
+});
+document.getElementById("periodTodayBtn")?.addEventListener("click", () => {
+  periodOffset = 0;
+  renderPeriodBudget();
+});
+
+// ===== 幣別設定視窗 =====
+function openCurrencyModal() {
+  renderCurrencyList();
+  document.getElementById("currencyModal").hidden = false;
+}
+
+function closeCurrencyModal() {
+  document.getElementById("currencyModal").hidden = true;
+}
+
+function renderCurrencyList() {
+  const box = document.getElementById("currencyList");
+  if (!box) return;
+  const rows = [
+    `<div class="currency-row"><span class="curr-label">US$ 美元 <small>（USD，預設）</small></span><span class="converted-hint">匯率請在主畫面「匯率」欄調整</span></div>`,
+    `<div class="currency-row"><span class="curr-label">NT$ 台幣 <small>（TWD，預設）</small></span><span class="converted-hint">基準幣別</span></div>`
+  ];
+  state.currencies.forEach((c, i) => {
+    rows.push(`
+      <div class="currency-row">
+        <span class="curr-label">${escapeAttr(c.symbol)} ${escapeAttr(c.name)} <small>（${escapeAttr(c.code)}）</small></span>
+        <label class="converted-hint">1 USD =
+          <input type="number" class="curr-rate-input" data-idx="${i}" value="${c.rate}" min="0" step="any" style="width:100px;" />
+          ${escapeAttr(c.code)}
+        </label>
+        <button type="button" class="mini-btn" data-del-curr="${i}" style="color:var(--danger);">刪除</button>
+      </div>`);
+  });
+  box.innerHTML = rows.join("");
+
+  box.querySelectorAll(".curr-rate-input").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      const v = Number(e.target.value);
+      const cur = state.currencies[Number(e.target.dataset.idx)];
+      if (cur && Number.isFinite(v) && v > 0) {
+        cur.rate = v;
+        updateSummaryAndCharts();
+        scheduleSave();
+      }
+    });
+  });
+  box.querySelectorAll("[data-del-curr]").forEach((btn) => {
+    btn.addEventListener("click", () => removeCurrency(Number(btn.dataset.delCurr)));
+  });
+}
+
+function addCurrency(code, symbol, name, rate) {
+  const c = String(code || "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{2,6}$/.test(c)) {
+    alert("幣別代碼請輸入 2–6 個英文字母或數字（例如 JPY）");
+    return false;
+  }
+  if (isKnownCurrency(c, state.currencies)) {
+    alert(`幣別 ${c} 已存在`);
+    return false;
+  }
+  const r = Number(rate);
+  if (!(r > 0)) {
+    alert("請輸入大於 0 的匯率（1 USD 等於多少該幣別）");
+    return false;
+  }
+  state.currencies.push({
+    code: c,
+    symbol: String(symbol || "").trim().slice(0, 6) || c,
+    name: String(name || "").trim().slice(0, 12) || c,
+    rate: r
+  });
+  renderCurrencyList();
+  renderAll();
+  updateSummaryAndCharts();
+  scheduleSave();
+  return true;
+}
+
+function removeCurrency(idx) {
+  const cur = state.currencies[idx];
+  if (!cur) return;
+  const code = cur.code;
+
+  let usage = 0;
+  state.categories.forEach((cat) => cat.groups.forEach((grp) => grp.items.forEach((it) => {
+    if (it.currency === code) usage++;
+  })));
+  state.ledger.forEach((e) => { if (e.currency === code) usage++; });
+  if (state.proofCurrency === code) usage++;
+  if (state.scholarshipCurrency === code) usage++;
+  if (state.periodBudget.currency === code) usage++;
+
+  const msg = usage > 0
+    ? `幣別 ${code} 目前被 ${usage} 處使用（項目、記帳、財力門檻或獎學金）。刪除後這些金額會依目前匯率轉為 NT$。要繼續嗎？`
+    : `確定刪除幣別 ${code} 嗎？`;
+  if (!confirm(msg)) return;
+
+  const rate = state.rate;
+  state.categories.forEach((cat) => cat.groups.forEach((grp) => grp.items.forEach((it) => {
+    if (it.currency !== code) return;
+    const twd = toTwd(it.amount, code, rate);
+    it.currency = "TWD";
+    it.amount = twd;
+    it.maxBase = Math.max(100000, Math.ceil(it.amount * 2));
+  })));
+  state.ledger.forEach((e) => {
+    if (e.currency !== code) return;
+    e.amount = toTwd(e.amount, code, rate);
+    e.currency = "TWD";
+  });
+  if (state.proofCurrency === code) {
+    state.proofAmount = toTwd(state.proofAmount, code, rate);
+    state.proofCurrency = "TWD";
+  }
+  if (state.scholarshipCurrency === code) {
+    state.scholarshipAmount = toTwd(state.scholarshipAmount, code, rate);
+    state.scholarshipCurrency = "TWD";
+  }
+  if (state.periodBudget.currency === code) {
+    state.periodBudget.amount = toTwd(state.periodBudget.amount, code, rate);
+    state.periodBudget.currency = "TWD";
+  }
+
+  state.currencies.splice(idx, 1);
+  renderCurrencyList();
+  renderAll();
+  updateSummaryAndCharts();
+  scheduleSave();
+}
+
+document.getElementById("currencySettingsBtn")?.addEventListener("click", () => {
+  setMoreMenu(false);
+  openCurrencyModal();
+});
+document.getElementById("closeCurrencyModalBtn")?.addEventListener("click", closeCurrencyModal);
+document.getElementById("currencyModal")?.addEventListener("click", (e) => {
+  if (e.target.id === "currencyModal") closeCurrencyModal();
+});
+document.addEventListener("keydown", (e) => {
+  const modal = document.getElementById("currencyModal");
+  if (e.key === "Escape" && modal && !modal.hidden) closeCurrencyModal();
+});
+document.getElementById("addCurrencyBtn")?.addEventListener("click", () => {
+  const codeEl = document.getElementById("newCurrCode");
+  const symEl = document.getElementById("newCurrSymbol");
+  const nameEl = document.getElementById("newCurrName");
+  const rateEl = document.getElementById("newCurrRate");
+  if (addCurrency(codeEl.value, symEl.value, nameEl.value, rateEl.value)) {
+    codeEl.value = "";
+    symEl.value = "";
+    nameEl.value = "";
+    rateEl.value = "";
+    codeEl.focus();
+  }
 });
 
 applyRegionColors();

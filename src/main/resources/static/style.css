@@ -211,7 +211,7 @@ input[type="color"] {
 
 .summary-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
   gap: 10px;
   margin-top: 14px;
 }
@@ -229,6 +229,23 @@ input[type="color"] {
 }
 
 .metric .value {
+  font-size: 18px;
+  font-weight: 700;
+  margin-top: 4px;
+}
+
+.metric-custom {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 12px 14px;
+}
+
+.metric-custom .label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.metric-custom .value {
   font-size: 18px;
   font-weight: 700;
   margin-top: 4px;
@@ -603,4 +620,323 @@ table.data-table th {
   font-size: 12px;
   color: var(--muted);
   margin-top: 10px;
+}
+
+.settings-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-left: auto;
+}
+
+/* ===== 幣別設定視窗 ===== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal-backdrop[hidden] {
+  display: none;
+}
+
+.modal-panel {
+  width: min(560px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--card);
+  border-radius: 12px;
+  padding: 18px;
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.25);
+}
+
+.currency-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.currency-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 13px;
+}
+
+.currency-row .curr-label {
+  flex: 1;
+  min-width: 120px;
+  font-weight: 600;
+}
+
+.currency-row .curr-label small {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.currency-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px;
+  background: #f1f5f9;
+  border-radius: 8px;
+}
+
+/* ===== 「更多」選單 ===== */
+.more-wrap {
+  position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.more-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 50;
+  min-width: 210px;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+}
+
+.more-menu[hidden] {
+  display: none;
+}
+
+.menu-item {
+  width: 100%;
+  text-align: left;
+}
+
+.menu-colors {
+  display: grid;
+  gap: 6px;
+  padding: 8px 4px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.menu-colors .color-pill {
+  justify-content: space-between;
+}
+
+/* ===== 每月／每週預算 ===== */
+.period-box {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.section-title {
+  font-weight: 700;
+  font-size: 13.5px;
+  color: #334155;
+}
+
+.seg-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.seg-btn {
+  background: #fff;
+  color: var(--text);
+  border-radius: 0;
+  padding: 6px 16px;
+}
+
+.seg-btn.active {
+  background: var(--ledger-accent);
+  color: #fff;
+}
+
+.period-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+.period-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.period-progress {
+  height: 10px;
+  margin-top: 10px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.period-progress > div {
+  height: 100%;
+  width: 0;
+  background: var(--success);
+  transition: width 0.2s;
+}
+
+.period-progress > div.over {
+  background: var(--danger);
+}
+
+.period-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.period-stat {
+  padding: 8px 10px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.period-stat .label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.period-stat .num {
+  margin-top: 2px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+/* ===== 響應式：依裝置寬度調整介面 ===== */
+@media (max-width: 960px) {
+  body {
+    padding: 14px;
+  }
+
+}
+
+@media (max-width: 640px) {
+  body {
+    padding: 8px;
+  }
+
+  .container {
+    gap: 10px;
+  }
+
+  .card {
+    padding: 12px;
+    border-radius: 10px;
+  }
+
+  .config-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .config-bar > * {
+    flex-wrap: wrap;
+  }
+
+  .metric .value {
+    font-size: 16px;
+  }
+
+  .btn-group {
+    width: 100%;
+  }
+
+  .btn-group > button,
+  .btn-group > .color-pill {
+    flex: 1 1 auto;
+  }
+
+  .group-header {
+    padding: 8px;
+  }
+
+  .ledger-form > input,
+  .ledger-form > select,
+  .ledger-form > button {
+    flex: 1 1 100%;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .add-form > input,
+  .add-form > select {
+    flex: 1 1 100%;
+    width: 100% !important;
+  }
+
+  .chart-box {
+    height: 220px;
+  }
+
+  .inline-edit-name {
+    min-width: 100px;
+  }
+
+  .item-top .base-input {
+    width: 96px;
+  }
+
+  .modal-panel {
+    padding: 14px;
+  }
+
+  .currency-add > input,
+  .currency-add > button {
+    flex: 1 1 100%;
+    width: 100% !important;
+  }
+}
+
+@media (min-width: 1400px) {
+  .container {
+    max-width: 1480px;
+  }
+}
+
+@media (pointer: coarse) {
+  button.mini-btn,
+  button.lock-btn {
+    padding: 7px 10px;
+  }
+
+  input[type="number"],
+  input[type="text"],
+  input[type="date"],
+  select {
+    font-size: 16px;
+  }
 }

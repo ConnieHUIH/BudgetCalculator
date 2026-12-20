@@ -19,15 +19,29 @@
           <div style="color:var(--muted); font-size:12.5px; margin-top:3px;">固定幣別計價、項目鎖定、群組與選項折疊、拖曳排序、左滑刪除與記帳追蹤</div>
         </div>
         <div class="btn-group">
-          <label class="color-pill" title="自訂彙總區顏色">
-            彙總色 <input type="color" id="summaryColorPicker" value="#5b74c2" />
-          </label>
           <button id="toggleNewCatBtn" type="button" class="add-btn" style="background:var(--info);">+ 新增分類</button>
           <button id="importCsvBtn" type="button" class="outline">匯入 CSV</button>
           <input id="csvFileInput" type="file" accept=".csv,text/csv" style="display:none;" />
           <button id="exportCsvBtn" type="button">匯出 CSV</button>
           <button id="exportExcelBtn" type="button" style="background:var(--success);">匯出 Excel</button>
-          <button id="resetBtn" type="button" class="secondary">重設預設</button>
+          <div class="more-wrap">
+            <button id="moreMenuBtn" type="button" class="outline settings-btn" aria-haspopup="true" aria-expanded="false">⋯ 更多</button>
+            <div id="moreMenu" class="more-menu" hidden>
+              <button id="currencySettingsBtn" type="button" class="outline menu-item" title="新增或編輯自訂幣別與匯率">⚙ 設定幣別</button>
+              <div class="menu-colors">
+                <label class="color-pill" title="自訂彙總區顏色">
+                  彙總色 <input type="color" id="summaryColorPicker" value="#5b74c2" />
+                </label>
+                <label class="color-pill" title="自訂圖表區顏色">
+                  圖表色 <input type="color" id="chartsColorPicker" value="#4b7c96" />
+                </label>
+                <label class="color-pill" title="自訂記帳區顏色">
+                  記帳色 <input type="color" id="ledgerColorPicker" value="#3f8a62" />
+                </label>
+              </div>
+              <button id="resetBtn" type="button" class="secondary menu-item">重設預設</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -65,20 +79,20 @@
       </div>
 
       <div class="summary-grid">
-        <div class="metric">
+        <div class="metric-custom" style="background-color:#e4e5f9;">
           <div class="label">實際預估總價（全部項目）</div>
           <div id="totalPriceEl" class="value" style="color:var(--primary);">NT$ 0</div>
           <div id="totalPriceUsdEl" class="label" style="margin-top:3px;">約 US$ 0</div>
+        </div>
+        <div class="metric-custom" style="background-color:#e4e5f9;">
+          <div class="label">扣完獎學金後實際需備</div>
+          <div id="afterScholarshipEl" class="value" style="color:var(--primary)">NT$ 0</div>
+          <div id="afterScholarshipUsdEl" class="label" style="margin-top:3px;">約 US$ 0</div>
         </div>
         <div class="metric">
           <div class="label">實際花費 vs. 財力門檻</div>
           <div id="proofDiffEl" class="value">NT$ 0</div>
           <div id="proofDiffUsdEl" class="label" style="margin-top:3px;">約 US$ 0</div>
-        </div>
-        <div class="metric">
-          <div class="label">扣完獎學金後實際需備</div>
-          <div id="afterScholarshipEl" class="value">NT$ 0</div>
-          <div id="afterScholarshipUsdEl" class="label" style="margin-top:3px;">約 US$ 0</div>
         </div>
         <div class="metric">
           <div class="label">財力門檻扣獎學金後參考</div>
@@ -94,9 +108,6 @@
     <div class="card charts-card" id="chartsCard">
       <div class="row-flex">
         <h3 style="margin:0; font-size:15px;">預算視覺化分析</h3>
-        <label class="color-pill" title="自訂圖表區顏色">
-          圖表色 <input type="color" id="chartsColorPicker" value="#4b7c96" />
-        </label>
       </div>
       <div class="two-col" style="margin-top:6px;">
         <div class="chart-box"><canvas id="categoryPieChart"></canvas></div>
@@ -114,9 +125,6 @@
           <h3 style="margin:0; font-size:16px;">實際記帳與項目預算餘額追蹤</h3>
           <div style="color:var(--muted); font-size:12.5px; margin-top:3px;">記錄日期與帳目類型（「本次付款」會扣餘額；「已付款項目的支出」僅作紀錄不扣餘額）</div>
         </div>
-        <label class="color-pill" title="自訂記帳區顏色">
-          記帳色 <input type="color" id="ledgerColorPicker" value="#3f8a62" />
-        </label>
       </div>
 
       <div class="ledger-form">
@@ -158,8 +166,61 @@
         </table>
       </div>
 
+      <div class="period-box" id="periodBudgetBox">
+        <div class="row-flex">
+          <div>
+            <div class="section-title">每月／每週預算</div>
+            <div class="converted-hint" style="margin-top:2px;">依記帳日期統計該期間的淨開支（開支 − 收入）</div>
+          </div>
+          <div class="seg-toggle">
+            <button type="button" id="periodMonthBtn" class="seg-btn">每月</button>
+            <button type="button" id="periodWeekBtn" class="seg-btn">每週</button>
+          </div>
+        </div>
+
+        <div class="period-controls">
+          <label style="display:flex; align-items:center; gap:6px;">
+            <strong>預算：</strong>
+            <select id="periodCurrSelect"></select>
+            <input id="periodAmountInput" type="number" class="base-input" step="any" min="0" placeholder="金額" />
+          </label>
+          <label style="display:flex; align-items:center; gap:5px; color:var(--muted);">
+            <input type="checkbox" id="periodIncludePaid" /> 含「已付款項目的支出」
+          </label>
+        </div>
+
+        <div class="period-nav">
+          <button type="button" id="periodPrevBtn" class="mini-btn" title="上一期">◀</button>
+          <span id="periodRangeEl"></span>
+          <button type="button" id="periodNextBtn" class="mini-btn" title="下一期">▶</button>
+          <button type="button" id="periodTodayBtn" class="mini-btn">回本期</button>
+        </div>
+
+        <div class="period-progress"><div id="periodBarEl"></div></div>
+        <div id="periodStatsEl" class="period-stats"></div>
+      </div>
+
       <div style="margin-top:16px; font-weight:700; font-size:13.5px; color:#334155;">各預算項目餘額／超支狀態</div>
       <div id="budgetTrackerColumns" class="two-col" style="margin-top:10px;"></div>
+    </div>
+  </div>
+
+  <!-- 幣別設定視窗 -->
+  <div id="currencyModal" class="modal-backdrop" hidden>
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="currencyModalTitle">
+      <div class="row-flex">
+        <h3 id="currencyModalTitle" style="margin:0; font-size:16px;">設定幣別</h3>
+        <button id="closeCurrencyModalBtn" type="button" class="mini-btn">關閉</button>
+      </div>
+      <div class="converted-hint" style="margin-top:6px;">預設提供 US$ 與 NT$；可再加入其他幣別，之後就能在項目、財力門檻、獎學金與記帳中選用。匯率以「1 USD = ? 該幣別」輸入。</div>
+      <div id="currencyList" class="currency-list"></div>
+      <div class="currency-add">
+        <input type="text" id="newCurrCode" placeholder="代碼（如 JPY）" maxlength="6" style="width:112px;" />
+        <input type="text" id="newCurrSymbol" placeholder="符號（如 ¥）" maxlength="6" style="width:96px;" />
+        <input type="text" id="newCurrName" placeholder="名稱（如 日圓）" maxlength="12" style="flex:1; min-width:110px;" />
+        <input type="number" id="newCurrRate" placeholder="1 USD = ?" min="0" step="any" style="width:110px;" />
+        <button type="button" id="addCurrencyBtn">+ 新增幣別</button>
+      </div>
     </div>
   </div>
 
