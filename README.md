@@ -26,6 +26,7 @@ BudgetCalculator 是個可以幫助你整理複雜交換預算與記帳的小工
 
 ## 如何加到手機主畫面開始使用
 
+> **Note:** BudgetCalculator is designed for desktop browsers, but you can still use it on your phone. (BudgetCalculator 主要為電腦瀏覽器設計，不過手機也可以使用。)
 1. 用手機瀏覽器開啟網站（`https://conniehuih.github.io/BudgetCalculator/`）。
 2. iPhone：Safari 分享 → 加入主畫面；Android：Chrome 選單 → 加到主畫面。
 3. 之後從主畫面開啟，資料會保留在該裝置上。
